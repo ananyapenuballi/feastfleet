@@ -26,6 +26,7 @@ yarn-debug.log*
 yarn-error.log*
 
 # local env files
+.env
 .env*.local
 
 # vercel
@@ -34,3 +35,13 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local-only: career / interview / portfolio copy (keep on your machine; not published)
+/docs/PORTFOLIO.md
+/docs/RESUME.md
+/docs/INTERVIEW_AND_DEMO.md
+# Optional: don’t commit screenshot binaries (README still works without them)
+/docs/screenshots/*.png
+/docs/screenshots/*.webp
+/docs/screenshots/*.jpg
+/docs/screenshots/*.jpeg

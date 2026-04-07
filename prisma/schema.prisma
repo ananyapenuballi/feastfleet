@@ -1,0 +1,433 @@
+// Marketplace core — orders, payments, reviews, drivers added in later steps.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// --- Enums (Order/Payment status enums reintroduced with Order & Payment models) ---
+
+enum UserRole {
+  CUSTOMER
+  RESTAURANT_STAFF
+  DRIVER
+  ADMIN
+}
+
+enum RestaurantStatus {
+  PENDING_APPROVAL
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum StaffRole {
+  OWNER
+  MANAGER
+  STAFF
+}
+
+enum AddressLabel {
+  HOME
+  WORK
+  OTHER
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  READY
+  /// Courier collected the order from the restaurant.
+  PICKED_UP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum FulfillmentType {
+  DELIVERY
+  PICKUP
+}
+
+enum PaymentMethod {
+  CASH_ON_DELIVERY
+  MOCK_CARD
+}
+
+enum PaymentStatus {
+  /// Cash on delivery — settle when courier/restaurant collects.
+  COD_PENDING
+  /// Card authorization in progress (e.g. Stripe PaymentIntent processing).
+  PROCESSING
+  SUCCEEDED
+  FAILED
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String?
+  name          String
+  phone         String?
+  imageUrl      String?
+  role          UserRole  @default(CUSTOMER)
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  customerProfile CustomerProfile?
+  addresses       Address[]
+  restaurantStaff RestaurantStaff[]
+  driverProfile   DriverProfile?
+  driverAssignments DriverAssignment[]
+  payments        Payment[]
+  cart            Cart?
+  orders          Order[]
+  favorites       Favorite[]
+  reviews         Review[]
+}
+
+model CustomerProfile {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Restaurant {
+  id                   String            @id @default(cuid())
+  slug                 String            @unique
+  name                 String
+  description          String
+  cuisine              String
+  cuisineTags          String[]          @default([])
+  rating               Decimal           @db.Decimal(3, 2)
+  reviewCount          Int               @default(0)
+  deliveryTimeMin      Int
+  deliveryTimeMax      Int
+  deliveryFee          Decimal           @db.Decimal(10, 2)
+  minimumOrder         Decimal?          @db.Decimal(10, 2)
+  bannerImageUrl       String
+  logoImageUrl         String
+  imageFallbackUrl     String?
+  addressText          String
+  city                 String
+  state                String?
+  postalCode           String?
+  country              String            @default("US")
+  latitude             Decimal           @db.Decimal(10, 7)
+  longitude            Decimal           @db.Decimal(10, 7)
+  openingHoursSummary  String
+  status               RestaurantStatus  @default(ACTIVE)
+  isActive             Boolean           @default(true)
+  featured             Boolean           @default(false)
+  freeDelivery         Boolean           @default(false)
+  /// Short promo badge for cards (e.g. "10% off first order").
+  promoLabel           String?
+  /// Longer promo line for detail / offers page.
+  promoHeadline        String?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  staff      RestaurantStaff[]
+  categories Category[]
+  menuItems  MenuItem[]
+  carts      Cart[]
+  orders     Order[]
+  favorites  Favorite[]
+  reviews    Review[]
+
+  @@index([cuisine])
+  @@index([isActive, status])
+  @@index([city])
+}
+
+model RestaurantStaff {
+  id           String      @id @default(cuid())
+  restaurantId String
+  userId       String
+  role         StaffRole   @default(STAFF)
+  isActive     Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([restaurantId, userId])
+  @@index([userId])
+}
+
+model Address {
+  id             String       @id @default(cuid())
+  userId         String
+  label          AddressLabel @default(HOME)
+  recipientName  String?
+  addressLine1   String
+  addressLine2   String?
+  city           String
+  state          String?
+  postalCode     String
+  country        String       @default("US")
+  latitude       Decimal?     @db.Decimal(10, 7)
+  longitude      Decimal?     @db.Decimal(10, 7)
+  instructions   String?
+  isDefault      Boolean      @default(false)
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@index([userId])
+}
+
+model Category {
+  id           String   @id @default(cuid())
+  restaurantId String
+  name         String
+  slug         String
+  description  String?
+  sortOrder    Int      @default(0)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  menuItems  MenuItem[]
+
+  @@unique([restaurantId, slug])
+  @@index([restaurantId, sortOrder])
+}
+
+model MenuItem {
+  id               String   @id @default(cuid())
+  restaurantId     String
+  categoryId       String
+  name             String
+  slug             String
+  description      String
+  price            Decimal  @db.Decimal(10, 2)
+  imageUrl         String
+  imageFallbackUrl String?
+  isVegetarian     Boolean  @default(false)
+  isBestseller     Boolean  @default(false)
+  isNew            Boolean  @default(false)
+  isAvailable      Boolean  @default(true)
+  spiceLevel       Int?
+  sortOrder        Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  restaurant   Restaurant            @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  category     Category            @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  optionGroups MenuItemOptionGroup[]
+  cartItems    CartItem[]
+  orderItems   OrderItem[]
+
+  @@unique([restaurantId, slug])
+  @@index([restaurantId, categoryId])
+  @@index([isAvailable])
+}
+
+model MenuItemOptionGroup {
+  id          String   @id @default(cuid())
+  menuItemId  String
+  name        String
+  key         String?
+  isRequired  Boolean  @default(false)
+  minChoices  Int      @default(0)
+  maxChoices  Int      @default(1)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  menuItem MenuItem          @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+  options  MenuItemOption[]
+
+  @@index([menuItemId, sortOrder])
+}
+
+model MenuItemOption {
+  id             String   @id @default(cuid())
+  groupId        String
+  name           String
+  priceModifier  Decimal  @default(0) @db.Decimal(10, 2)
+  isDefault      Boolean  @default(false)
+  isAvailable    Boolean  @default(true)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  group MenuItemOptionGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, sortOrder])
+}
+
+model Cart {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  restaurantId  String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant Restaurant? @relation(fields: [restaurantId], references: [id], onDelete: SetNull)
+  items      CartItem[]
+
+  @@index([restaurantId])
+}
+
+model CartItem {
+  id                   String   @id @default(cuid())
+  cartId               String
+  menuItemId           String
+  quantity             Int      @default(1)
+  specialInstructions  String?
+  /// Snapshot of chosen options: [{ "groupId", "groupName", "optionId", "optionName", "priceModifier" }]
+  selectedOptions      Json?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  cart     Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  @@index([cartId])
+  @@index([menuItemId])
+}
+
+model Order {
+  id                String          @id @default(cuid())
+  userId            String
+  restaurantId      String
+  addressId         String?
+  status            OrderStatus     @default(PENDING)
+  /// Staff/customer-visible note (e.g. rejection reason). Optional.
+  statusNote        String?
+  fulfillmentType   FulfillmentType @default(DELIVERY)
+  subtotal          Decimal         @db.Decimal(10, 2)
+  deliveryFee       Decimal         @db.Decimal(10, 2)
+  serviceFee        Decimal         @db.Decimal(10, 2)
+  taxTotal          Decimal         @default(0) @db.Decimal(10, 2)
+  total             Decimal         @db.Decimal(10, 2)
+  /// Client-supplied key to prevent duplicate orders on double-submit.
+  idempotencyKey    String?         @unique
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  address    Address?   @relation(fields: [addressId], references: [id], onDelete: SetNull)
+  items             OrderItem[]
+  driverAssignment  DriverAssignment?
+  payment           Payment?
+  review            Review?
+
+  @@index([userId, createdAt])
+  @@index([restaurantId])
+}
+
+model Favorite {
+  id             String   @id @default(cuid())
+  userId         String
+  restaurantId   String
+  createdAt      DateTime @default(now())
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, restaurantId])
+  @@index([userId])
+  @@index([restaurantId])
+}
+
+model Review {
+  id             String   @id @default(cuid())
+  userId         String
+  restaurantId   String
+  orderId        String   @unique
+  rating         Int
+  comment        String?
+  createdAt      DateTime @default(now())
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  order      Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([restaurantId])
+  @@index([userId])
+}
+
+model Payment {
+  id               String          @id @default(cuid())
+  userId           String
+  orderId          String          @unique
+  amount           Decimal         @db.Decimal(10, 2)
+  currency         String          @default("usd")
+  method           PaymentMethod
+  status           PaymentStatus
+  /// Provider id: e.g. Stripe PaymentIntent id, or mock reference.
+  providerRef      String?
+  failureReason    String?
+  idempotencyKey   String?         @unique
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@index([method])
+}
+
+model DriverProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  isAvailable Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model DriverAssignment {
+  id        String   @id @default(cuid())
+  orderId   String   @unique
+  driverId  String
+  createdAt DateTime @default(now())
+
+  order  Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  driver User  @relation(fields: [driverId], references: [id], onDelete: Cascade)
+
+  @@index([driverId])
+}
+
+model OrderItem {
+  id                   String   @id @default(cuid())
+  orderId              String
+  menuItemId           String
+  quantity             Int
+  nameSnapshot         String
+  baseUnitPrice        Decimal  @db.Decimal(10, 2)
+  /// Same shape as cart SelectedOptionSnapshot[]
+  selectedOptions      Json?
+  optionsExtraPerUnit  Decimal  @default(0) @db.Decimal(10, 2)
+  unitTotalSnapshot    Decimal  @db.Decimal(10, 2)
+  lineTotal            Decimal  @db.Decimal(10, 2)
+  specialInstructions  String?
+
+  order    Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([menuItemId])
+}
